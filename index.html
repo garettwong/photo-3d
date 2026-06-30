@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Photo &rarr; 3D &mdash; turn any image into an interactive 3D scene</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{--accent:#E2231A;--ink:#fff;--muted:#9a9a9a;--line:rgba(255,255,255,.14);--font:'Archivo',system-ui,-apple-system,sans-serif}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:var(--font);background:#000;color:var(--ink);overflow:hidden;-webkit-font-smoothing:antialiased}
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#scene:active{cursor:grabbing}
+/* cinematic overlays */
+.vig{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(circle at 50% 46%,transparent 52%,rgba(0,0,0,.55) 100%)}
+.grain{position:fixed;inset:-50%;pointer-events:none;z-index:3;opacity:.05;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");animation:gr 1.1s steps(3) infinite}
+@keyframes gr{0%{transform:translate(0,0)}33%{transform:translate(-4%,2%)}66%{transform:translate(3%,-3%)}100%{transform:translate(0,0)}}
+/* chrome */
+.badge{position:fixed;top:20px;left:20px;z-index:8;display:flex;align-items:center;gap:9px;background:rgba(15,15,15,.82);border:1px solid var(--line);border-radius:50px;padding:9px 16px;font-size:.7rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase;backdrop-filter:blur(8px)}
+.badge .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.title{position:fixed;top:50%;left:0;right:0;transform:translateY(-50%);z-index:5;text-align:center;pointer-events:none;mix-blend-mode:screen;opacity:.92;transition:opacity .6s}
+.title.hide{opacity:0}
+.title h1{font-size:clamp(2.4rem,9vw,7rem);font-weight:900;letter-spacing:-.03em;line-height:.95;text-shadow:0 8px 60px rgba(0,0,0,.6)}
+.title p{margin-top:14px;font-size:.74rem;letter-spacing:.32em;text-transform:uppercase;color:rgba(255,255,255,.85)}
+/* control dock */
+.dock{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:9;width:min(760px,94vw);background:rgba(14,14,14,.86);border:1px solid var(--line);border-radius:16px;padding:14px;backdrop-filter:blur(12px);box-shadow:0 24px 60px rgba(0,0,0,.55)}
+.row{display:flex;gap:10px;align-items:center}
+.row input{flex:1;min-width:0;background:#0b0b0b;border:1px solid var(--line);border-radius:10px;padding:13px 15px;color:#fff;font-family:inherit;font-size:.92rem;outline:none}
+.row input:focus{border-color:var(--accent)}
+.row button{flex:none;background:var(--accent);border:none;color:#fff;font-family:inherit;font-weight:800;font-size:.86rem;letter-spacing:.03em;padding:13px 22px;border-radius:10px;cursor:pointer;transition:transform .2s,background .2s;white-space:nowrap}
+.row button:hover{background:#ff362c;transform:translateY(-1px)}
+.presets{display:flex;gap:8px;margin-top:11px;flex-wrap:wrap}
+.presets .pz{flex:1;min-width:64px;height:46px;border-radius:9px;border:1px solid var(--line);background-size:cover;background-position:center;cursor:pointer;opacity:.7;transition:.25s;position:relative;overflow:hidden}
+.presets .pz:hover{opacity:1;border-color:var(--accent);transform:translateY(-2px)}
+.tools{display:flex;align-items:center;gap:16px;margin-top:11px;color:var(--muted);font-size:.72rem;letter-spacing:.05em;flex-wrap:wrap}
+.tools label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.tools input[type=range]{width:104px;accent-color:var(--accent)}
+.tools .sp{flex:1}
+.tools a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.tools a:hover{color:#fff}
+/* loader / error */
+.loader{position:fixed;inset:0;z-index:7;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
+.loader.on{display:flex}
+.spin{width:46px;height:46px;border:3px solid rgba(255,255,255,.18);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:10;background:rgba(226,35,26,.95);color:#fff;font-size:.82rem;font-weight:600;padding:11px 18px;border-radius:10px;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.on{opacity:1}
+@media (max-width:560px){.row button{padding:13px 16px}.tools{font-size:.68rem}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="vig"></div><div class="grain"></div>
+
+<div class="badge"><span class="dot"></span>Photo &rarr; 3D</div>
+
+<div class="title" id="title"><h1>Any image,<br>now in 3D</h1><p>move your mouse &middot; paste a link below</p></div>
+
+<div class="loader" id="loader"><div class="spin"></div></div>
+<div class="toast" id="toast"></div>
+
+<div class="dock">
+  <div class="row">
+    <input id="url" type="text" placeholder="Paste any image URL  (jpg / png / webp)" spellcheck="false">
+    <button id="go">Make 3D</button>
+  </div>
+  <div class="presets" id="presets"></div>
+  <div class="tools">
+    <label>Depth <input id="depth" type="range" min="0" max="100" value="55"></label>
+    <label>Sway <input id="sway" type="range" min="0" max="100" value="40"></label>
+    <span class="sp"></span>
+    <a id="reset" href="#">reset view</a>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+if(!window.THREE){document.getElementById('toast').textContent='WebGL/Three.js failed to load';document.getElementById('toast').classList.add('on');return;}
+
+// ---- presets (scenic, varied). picsum is CORS-friendly + stable per seed. ----
+var PRESETS=[
+ {label:'Peaks', url:'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=1600'},
+ {label:'Canyon', url:'https://picsum.photos/seed/p3d-canyon/1600/1000'},
+ {label:'Forest', url:'https://picsum.photos/seed/p3d-forest/1600/1000'},
+ {label:'City',  url:'https://picsum.photos/seed/p3d-city/1600/1000'},
+ {label:'Coast', url:'https://picsum.photos/seed/p3d-coast/1600/1000'}
+];
+var DEFAULT=PRESETS[0].url;
+
+// route every image through weserv so cross-origin pixels are readable (CORS) -> depth works on ANY link
+function proxify(u){
+  try{u=u.trim();}catch(e){}
+  if(!u) return u;
+  return 'https://images.weserv.nl/?url='+encodeURIComponent(u)+'&w=1600&output=jpg&q=85&n=-1';
+}
+
+// ---- three.js setup ----
+var cv=document.getElementById('scene');
+var renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+var scene=new THREE.Scene();
+var FOV=34;
+var camera=new THREE.PerspectiveCamera(FOV,innerWidth/innerHeight,0.1,100);
+camera.position.set(0,0,4);
+
+var VS=[
+ 'uniform sampler2D uDepth;uniform float uDepthScale;varying vec2 vUv;varying float vD;',
+ 'void main(){vUv=uv;float d=texture2D(uDepth,uv).r;vD=d;vec3 p=position;p.z+=(d-0.5)*uDepthScale;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}'
+].join('\n');
+var FS=[
+ 'uniform sampler2D uTex;varying vec2 vUv;varying float vD;',
+ 'void main(){vec3 c=texture2D(uTex,vUv).rgb;',
+ ' c*=(0.70+0.40*vD);',                                   // depth shading (far = darker)
+ ' vec2 q=vUv-0.5;float vig=smoothstep(0.95,0.30,length(q));c*=mix(0.74,1.04,vig);',
+ ' gl_FragColor=vec4(c,1.0);}'
+].join('\n');
+
+var mesh=null, planeW=3, planeH=2;
+var uniforms={uTex:{value:null},uDepth:{value:null},uDepthScale:{value:0.55}};
+
+// ---- depth map: luminance (blurred) + radial center bias, built client-side ----
+function buildDepthTexture(img,aspect){
+  var DW=260, DH=Math.max(2,Math.round(DW/aspect));
+  var c=document.createElement('canvas');c.width=DW;c.height=DH;
+  var x=c.getContext('2d');x.drawImage(img,0,0,DW,DH);
+  var data;
+  try{ data=x.getImageData(0,0,DW,DH).data; }
+  catch(e){ return null; }                                 // tainted -> caller falls back
+  var n=DW*DH, lum=new Float32Array(n);
+  for(var i=0;i<n;i++){var r=data[i*4],g=data[i*4+1],b=data[i*4+2];lum[i]=(0.299*r+0.587*g+0.114*b)/255;}
+  // separable box blur (2 passes) for smooth displacement
+  function blur(src){
+    var rad=5, tmp=new Float32Array(n), out=new Float32Array(n), y,xx,k,s,cnt;
+    for(y=0;y<DH;y++)for(xx=0;xx<DW;xx++){s=0;cnt=0;for(k=-rad;k<=rad;k++){var px=xx+k;if(px<0||px>=DW)continue;s+=src[y*DW+px];cnt++;}tmp[y*DW+xx]=s/cnt;}
+    for(y=0;y<DH;y++)for(xx=0;xx<DW;xx++){s=0;cnt=0;for(k=-rad;k<=rad;k++){var py=y+k;if(py<0||py>=DH)continue;s+=tmp[py*DW+xx];cnt++;}out[y*DW+xx]=s/cnt;}
+    return out;
+  }
+  var sm=blur(blur(lum));
+  // combine with radial bias + normalize
+  var mn=1e9,mx=-1e9, dep=new Float32Array(n);
+  for(var yy=0;yy<DH;yy++)for(var x2=0;x2<DW;x2++){
+    var nx=(x2/(DW-1)-0.5)*2, ny=(yy/(DH-1)-0.5)*2;
+    var radial=1.0-Math.min(1,Math.sqrt(nx*nx+ny*ny)/1.32);   // center near
+    var d=0.55*sm[yy*DW+x2]+0.45*radial;
+    dep[yy*DW+x2]=d; if(d<mn)mn=d; if(d>mx)mx=d;
+  }
+  var rng=(mx-mn)||1, out=x.createImageData(DW,DH);
+  for(var j=0;j<n;j++){var v=Math.round(((dep[j]-mn)/rng)*255);out.data[j*4]=out.data[j*4+1]=out.data[j*4+2]=v;out.data[j*4+3]=255;}
+  x.putImageData(out,0,0);
+  var tex=new THREE.CanvasTexture(c);tex.minFilter=THREE.LinearFilter;tex.magFilter=THREE.LinearFilter;return tex;
+}
+
+function fitCamera(){
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  var vFOV=FOV*Math.PI/180, halfV=Math.tan(vFOV/2), halfH=halfV*camera.aspect;
+  var zForH=(planeW/2)/halfH, zForV=(planeH/2)/halfV;
+  camBaseZ=Math.max(zForH,zForV)*1.12;
+}
+var camBaseZ=4;
+
+function buildMesh(imgTex,depthTex,aspect){
+  if(mesh){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
+  planeW=3;planeH=3/aspect;
+  var segX=200, segY=Math.max(2,Math.round(segX/aspect));
+  var geo=new THREE.PlaneGeometry(planeW,planeH,segX,segY);
+  uniforms.uTex.value=imgTex; uniforms.uDepth.value=depthTex;
+  var mat=new THREE.ShaderMaterial({uniforms:uniforms,vertexShader:VS,fragmentShader:FS});
+  mesh=new THREE.Mesh(geo,mat);scene.add(mesh);
+  fitCamera();
+}
+
+// ---- loading ----
+var loaderEl=document.getElementById('loader'), toastEl=document.getElementById('toast'), titleEl=document.getElementById('title');
+var tt;
+function toast(m){toastEl.textContent=m;toastEl.classList.add('on');clearTimeout(tt);tt=setTimeout(function(){toastEl.classList.remove('on');},2600);}
+function load(rawUrl,isFallback){
+  loaderEl.classList.add('on');
+  var img=new Image();img.crossOrigin='anonymous';
+  img.onload=function(){
+    var aspect=(img.naturalWidth||img.width)/(img.naturalHeight||img.height)||1.5;
+    var depth=buildDepthTexture(img,aspect);
+    if(!depth){ // CORS-tainted (shouldn't happen via proxy) -> bail to fallback
+      if(!isFallback){load(PRESETS[1].url,true);return;}
+      loaderEl.classList.remove('on');toast('Could not read that image');return;
+    }
+    var imgTex=new THREE.Texture(img);imgTex.needsUpdate=true;imgTex.minFilter=THREE.LinearFilter;imgTex.magFilter=THREE.LinearFilter;
+    buildMesh(imgTex,depth,aspect);
+    loaderEl.classList.remove('on');
+    setTimeout(function(){titleEl.classList.add('hide');},900);
+  };
+  img.onerror=function(){
+    if(!isFallback){load(PRESETS[1].url,true);return;}
+    loaderEl.classList.remove('on');toast('That image would not load');
+  };
+  img.src=proxify(rawUrl);
+}
+
+// ---- interaction: mouse / gyro parallax + auto sway ----
+var mx=0,my=0,tx=0,ty=0,sway=0.4,t0=performance.now();
+function onMove(e){var px=(e.clientX/innerWidth-0.5),py=(e.clientY/innerHeight-0.5);tx=px;ty=py;}
+addEventListener('pointermove',onMove);
+addEventListener('deviceorientation',function(e){if(e.gamma==null)return;tx=Math.max(-1,Math.min(1,(e.gamma||0)/35));ty=Math.max(-1,Math.min(1,((e.beta||0)-40)/35));});
+
+function animate(now){
+  var t=(now-t0)*0.001;
+  var ax=Math.sin(t*0.55)*0.5+Math.sin(t*0.23)*0.5, ay=Math.cos(t*0.4)*0.5; // lissajous idle
+  var gx=tx + ax*sway*0.5, gy=ty + ay*sway*0.32;
+  mx+=(gx-mx)*0.06; my+=(gy-my)*0.06;
+  camera.position.x=mx*0.85;
+  camera.position.y=-my*0.6;
+  camera.position.z=camBaseZ;
+  camera.lookAt(0,0,0);
+  renderer.render(scene,camera);
+  requestAnimationFrame(animate);
+}
+
+function resize(){renderer.setSize(innerWidth,innerHeight,false);fitCamera();}
+addEventListener('resize',resize);
+resize();requestAnimationFrame(animate);
+
+// ---- UI wiring ----
+var presetsEl=document.getElementById('presets');
+PRESETS.forEach(function(p){
+  var b=document.createElement('div');b.className='pz';b.title=p.label;
+  b.style.backgroundImage='url('+proxify(p.url)+'&h=120)';
+  b.addEventListener('click',function(){document.getElementById('url').value=p.url;load(p.url);});
+  presetsEl.appendChild(b);
+});
+function submit(){var v=document.getElementById('url').value;if(v&&v.trim())load(v.trim());}
+document.getElementById('go').addEventListener('click',submit);
+document.getElementById('url').addEventListener('keydown',function(e){if(e.key==='Enter')submit();});
+document.getElementById('depth').addEventListener('input',function(e){uniforms.uDepthScale.value=e.target.value/100*1.1;});
+document.getElementById('sway').addEventListener('input',function(e){sway=e.target.value/100;});
+document.getElementById('reset').addEventListener('click',function(e){e.preventDefault();tx=ty=0;});
+
+// go
+load(DEFAULT);
+})();
+</script>
+</body>
+</html>
